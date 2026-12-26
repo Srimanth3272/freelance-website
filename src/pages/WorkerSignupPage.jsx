@@ -2,6 +2,19 @@ import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import './WorkerSignupPage.css';
 
+function fileToDataUrl(file, maxMB = 1.5) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve('');
+    if (file.size > maxMB * 1024 * 1024) {
+      return reject(new Error(`File must be smaller than ${maxMB}MB so it can be saved reliably.`));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function WorkerSignupPage({ onNavigate }) {
   const { categories, submitWorkerApplication, login } = useApp();
 
@@ -35,6 +48,8 @@ export default function WorkerSignupPage({ onNavigate }) {
     idProofType: 'aadhaar',
     idProofNumber: '',
     idProofFile: null,
+    idProofFileData: '',
+    idProofFileName: '',
   };
 
   const loadSavedForm = () => {
@@ -42,7 +57,7 @@ export default function WorkerSignupPage({ onNavigate }) {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        return { ...defaultForm, ...parsed, idProofFile: null }; // file can't be serialized
+        return { ...defaultForm, ...parsed, idProofFile: null }; // raw File object can't be serialized
       }
     } catch (e) {}
     return defaultForm;
@@ -54,6 +69,8 @@ export default function WorkerSignupPage({ onNavigate }) {
   });
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [agreedTerms, setAgreedTerms] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   const [form, setForm] = useState(loadSavedForm);
 
@@ -93,6 +110,7 @@ export default function WorkerSignupPage({ onNavigate }) {
 
   const handleSignupSubmit = async () => {
     setLoading(true);
+    setUploadError('');
     try {
       await submitWorkerApplication({
         name: form.name,
@@ -109,6 +127,7 @@ export default function WorkerSignupPage({ onNavigate }) {
         photoUrl: form.photoUrl,
         idProofType: form.idProofType,
         idProofNumber: form.idProofNumber,
+        idProofFile: form.idProofFileData || null,
         priceRange: {
           min: parseInt(form.priceMin) || 300,
           max: parseInt(form.priceMax) || 800,
@@ -123,9 +142,7 @@ export default function WorkerSignupPage({ onNavigate }) {
     } catch (err) {
       console.error('Signup error:', err);
       setLoading(false);
-      setSubmitted(true); // Still show success for UX
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(STEP_KEY);
+      setUploadError(err.message || 'Failed to submit application. Please try again.');
     }
   };
 
@@ -148,7 +165,7 @@ export default function WorkerSignupPage({ onNavigate }) {
       case 1: return form.email && form.phone && form.password && form.password === form.confirmPassword;
       case 2: return form.name;
       case 3: return form.category && form.experience;
-      case 4: return form.idProofType && form.idProofNumber;
+      case 4: return form.idProofType && form.idProofNumber && agreedTerms;
       default: return true;
     }
   };
@@ -163,7 +180,7 @@ export default function WorkerSignupPage({ onNavigate }) {
         <div className="wsignup-success animate-bounceIn">
           <div className="wsignup-success__icon">🎉</div>
           <h2>Application Submitted!</h2>
-          <p>Your worker registration has been submitted for review. Our admin team will verify your ID proof and approve your profile within 24-48 hours.</p>
+          <p>Your worker registration has been submitted for review. Our admin team will verify your ID proof and approve your profile before it appears to customers.</p>
           <div className="wsignup-success__info">
             <div>📧 Confirmation sent to <strong>{form.email}</strong></div>
             <div>📱 SMS updates will be sent to <strong>{form.phone}</strong></div>
@@ -172,8 +189,8 @@ export default function WorkerSignupPage({ onNavigate }) {
             <button className="wsignup-success__btn--primary" onClick={() => onNavigate('home')}>
               Go to Home →
             </button>
-            <button className="wsignup-success__btn--secondary" onClick={() => { setMode('login'); setSubmitted(false); }}>
-              Login to Dashboard
+            <button className="wsignup-success__btn--secondary" onClick={() => onNavigate('login')}>
+              Go to Login
             </button>
           </div>
         </div>
@@ -340,17 +357,23 @@ export default function WorkerSignupPage({ onNavigate }) {
                       <input
                         type="file"
                         accept="image/*"
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const file = e.target.files[0];
-                          if (file) {
-                            updateForm('photoUrl', URL.createObjectURL(file));
+                          if (!file) return;
+                          try {
+                            setUploadError('');
+                            const dataUrl = await fileToDataUrl(file, 1.5);
+                            updateForm('photoUrl', dataUrl);
+                          } catch (err) {
+                            setUploadError(err.message);
                           }
                         }}
                         className="wsignup-form-input"
                         id="signup-photo"
                         style={{ padding: '8px' }}
                       />
-                      <span className="wsignup-form-hint">Upload a high-quality photo from your device</span>
+                      <span className="wsignup-form-hint">Upload a high-quality photo (up to 1.5MB)</span>
+                      {uploadError && <span className="wsignup-form-error">{uploadError}</span>}
                     </div>
                   </div>
 
@@ -570,21 +593,42 @@ export default function WorkerSignupPage({ onNavigate }) {
                         accept="image/*,.pdf"
                         id="signup-id-file"
                         className="wsignup-file-input"
-                        onChange={(e) => updateForm('idProofFile', e.target.files[0])}
+                        onChange={async (e) => {
+                          const file = e.target.files[0];
+                          if (!file) return;
+                          try {
+                            setUploadError('');
+                            const dataUrl = await fileToDataUrl(file, 1.5);
+                            setForm(prev => ({
+                              ...prev,
+                              idProofFile: file,
+                              idProofFileData: dataUrl,
+                              idProofFileName: file.name,
+                            }));
+                          } catch (err) {
+                            setUploadError(err.message);
+                          }
+                        }}
                       />
                       <label htmlFor="signup-id-file" className="wsignup-file-label">
                         <span className="wsignup-file-label__icon">📤</span>
                         <span className="wsignup-file-label__text">
-                          {form.idProofFile ? form.idProofFile.name : 'Click to upload or drag & drop'}
+                          {form.idProofFileName || form.idProofFile?.name || 'Click to upload or drag & drop'}
                         </span>
-                        <span className="wsignup-file-label__hint">PNG, JPG or PDF up to 5MB</span>
+                        <span className="wsignup-file-label__hint">PNG, JPG or PDF up to 1.5MB</span>
                       </label>
                     </div>
+                    {uploadError && <span className="wsignup-form-error">{uploadError}</span>}
                   </div>
 
                   <div className="wsignup-terms">
                     <label className="wsignup-checkbox">
-                      <input type="checkbox" required />
+                      <input
+                        type="checkbox"
+                        checked={agreedTerms}
+                        onChange={(e) => setAgreedTerms(e.target.checked)}
+                        required
+                      />
                       <span className="wsignup-checkbox__mark"></span>
                       <span>I agree to the <a href="#">Terms of Service</a> and <a href="#">Privacy Policy</a>. I confirm that the information provided is accurate.</span>
                     </label>

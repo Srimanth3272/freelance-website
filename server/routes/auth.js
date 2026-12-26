@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb } = require('../db');
@@ -55,6 +56,66 @@ router.post('/login', (req, res) => {
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+// POST /api/auth/google — Verify Google Identity Services ID token and sign in / register
+router.post('/google', async (req, res) => {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({ error: 'Google credential token is required' });
+    }
+
+    const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+    if (!googleClientId) {
+      return res.status(503).json({
+        error: 'Google Sign-In is not configured on the server yet. Set GOOGLE_CLIENT_ID in environment variables.',
+      });
+    }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: 'Invalid Google token' });
+    }
+
+    const payload = await verifyRes.json();
+    const validIssuer = payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com';
+    const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
+    const notExpired = Number(payload.exp) * 1000 > Date.now();
+
+    if (!validIssuer || payload.aud !== googleClientId || !emailVerified || !notExpired || !payload.email) {
+      return res.status(401).json({ error: 'Google token verification failed' });
+    }
+
+    const email = String(payload.email).toLowerCase().trim();
+    const name = payload.name || email.split('@')[0];
+    const avatar = payload.picture || null;
+
+    const db = getDb();
+    let user = db.queryOne('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+
+    if (!user) {
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const hashedPassword = bcrypt.hashSync(randomPassword, 10);
+      const result = db.run(
+        'INSERT INTO users (name, email, phone, password, role, avatar) VALUES (?, ?, ?, ?, ?, ?)',
+        [name, email, null, hashedPassword, 'customer', avatar]
+      );
+      user = db.queryOne('SELECT * FROM users WHERE id = ?', [result.lastInsertRowid]);
+    } else if (avatar && !user.avatar) {
+      db.run('UPDATE users SET avatar = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [avatar, user.id]);
+      user = db.queryOne('SELECT * FROM users WHERE id = ?', [user.id]);
+    }
+
+    const token = generateToken(user.id);
+    const { password: _, ...userData } = user;
+    res.json({ token, user: userData });
+  } catch (err) {
+    console.error('Google login error:', err);
+    res.status(500).json({ error: 'Google login failed' });
   }
 });
 

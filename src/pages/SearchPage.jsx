@@ -13,7 +13,8 @@ export default function SearchPage({ onNavigate, initialData }) {
   const [isListening, setIsListening] = useState(false);
 
   const filteredWorkers = useMemo(() => {
-    let result = [...workers];
+    // Only show admin-verified workers to customers
+    let result = workers.filter(w => w.verified);
 
     if (selectedCategory) {
       result = result.filter(w => w.category === selectedCategory);
@@ -22,20 +23,20 @@ export default function SearchPage({ onNavigate, initialData }) {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       result = result.filter(w =>
-        w.name.toLowerCase().includes(q) ||
-        w.category.toLowerCase().includes(q) ||
-        w.skills.some(s => s.toLowerCase().includes(q)) ||
-        w.location.area.toLowerCase().includes(q) ||
+        (w.name || '').toLowerCase().includes(q) ||
+        (w.category || '').toLowerCase().includes(q) ||
+        (w.skills || []).some(s => (s || '').toLowerCase().includes(q)) ||
+        (w.location?.area || w.area || '').toLowerCase().includes(q) ||
         categories.find(c => c.id === w.category)?.name.toLowerCase().includes(q)
       );
     }
 
     if (maxDistance < 50) {
-      result = result.filter(w => w.distance <= maxDistance);
+      result = result.filter(w => (w.distance ?? 0) <= maxDistance);
     }
 
     if (minRating > 0) {
-      result = result.filter(w => w.rating >= minRating);
+      result = result.filter(w => (w.rating ?? 0) >= minRating);
     }
 
     if (showAvailableOnly) {
@@ -43,11 +44,11 @@ export default function SearchPage({ onNavigate, initialData }) {
     }
 
     switch (sortBy) {
-      case 'rating': result.sort((a, b) => b.rating - a.rating); break;
-      case 'distance': result.sort((a, b) => a.distance - b.distance); break;
-      case 'price_low': result.sort((a, b) => a.priceRange.min - b.priceRange.min); break;
-      case 'price_high': result.sort((a, b) => b.priceRange.max - a.priceRange.max); break;
-      case 'experience': result.sort((a, b) => b.experience - a.experience); break;
+      case 'rating': result.sort((a, b) => (b.rating || 0) - (a.rating || 0)); break;
+      case 'distance': result.sort((a, b) => (a.distance || 0) - (b.distance || 0)); break;
+      case 'price_low': result.sort((a, b) => (a.priceRange?.min || 0) - (b.priceRange?.min || 0)); break;
+      case 'price_high': result.sort((a, b) => (b.priceRange?.max || 0) - (a.priceRange?.max || 0)); break;
+      case 'experience': result.sort((a, b) => (b.experience || 0) - (a.experience || 0)); break;
     }
 
     return result;
@@ -211,7 +212,11 @@ export default function SearchPage({ onNavigate, initialData }) {
                   >
                     <div className="result-card__left">
                       <div className="result-card__avatar" style={{ background: `linear-gradient(135deg, ${categories.find(c => c.id === worker.category)?.color}, ${categories.find(c => c.id === worker.category)?.color}bb)` }}>
-                        <span>{worker.name[0]}</span>
+                        {worker.avatar ? (
+                          <img src={worker.avatar} alt={worker.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+                        ) : (
+                          <span>{worker.name?.[0] || '?'}</span>
+                        )}
                       </div>
                       <div className="result-card__badges-col">
                         {worker.verified && <span className="result-card__verified-badge">✓</span>}
@@ -230,14 +235,14 @@ export default function SearchPage({ onNavigate, initialData }) {
                       </div>
 
                       <div className="result-card__meta">
-                        <span>⭐ {worker.rating} ({worker.reviews})</span>
-                        <span>📍 {worker.distance} km</span>
-                        <span>💼 {worker.experience} yrs</span>
-                        <span>✅ {worker.completedJobs} jobs</span>
+                        <span>⭐ {worker.rating || 0} ({worker.reviews || 0})</span>
+                        <span>📍 {worker.distance ?? 0} km</span>
+                        <span>💼 {worker.experience || 0} yrs</span>
+                        <span>✅ {worker.completedJobs || 0} jobs</span>
                       </div>
 
                       <div className="result-card__skills">
-                        {worker.skills.map((skill, i) => (
+                        {(worker.skills || []).map((skill, i) => (
                           <span key={i} className="result-card__skill-tag">{skill}</span>
                         ))}
                       </div>
@@ -245,8 +250,8 @@ export default function SearchPage({ onNavigate, initialData }) {
 
                     <div className="result-card__right">
                       <div className="result-card__price">
-                        <span className="result-card__price-amount">₹{worker.priceRange.min}–{worker.priceRange.max}</span>
-                        <span className="result-card__price-unit">/{worker.priceRange.unit === 'per hour' ? 'hr' : 'day'}</span>
+                        <span className="result-card__price-amount">₹{worker.priceRange?.min ?? 300}–{worker.priceRange?.max ?? 800}</span>
+                        <span className="result-card__price-unit">/{worker.priceRange?.unit === 'per hour' ? 'hr' : 'day'}</span>
                       </div>
                       <button
                         className="result-card__book"

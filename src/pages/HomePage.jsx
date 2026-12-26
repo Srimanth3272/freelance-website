@@ -166,7 +166,11 @@ export default function HomePage({ onNavigate }) {
                   style={{ animationDelay: `${idx * 200 + 600}ms` }}
                 >
                   <div className="hero__worker-avatar" style={{ background: `linear-gradient(135deg, ${categories.find(c => c.id === worker.category)?.color || '#f97316'}, ${categories.find(c => c.id === worker.category)?.color || '#f97316'}dd)` }}>
-                    {worker.name[0]}
+                    {worker.avatar ? (
+                      <img src={worker.avatar} alt={worker.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+                    ) : (
+                      worker.name?.[0] || '?'
+                    )}
                   </div>
                   <div className="hero__worker-info">
                     <div className="hero__worker-name">{worker.name}</div>
@@ -219,7 +223,7 @@ export default function HomePage({ onNavigate }) {
                 </div>
                 <span className="category-card__name">{cat.name}</span>
                 <span className="category-card__count">
-                  {workers.filter(w => w.category === cat.id).length} workers
+                  {workers.filter(w => w.verified && w.category === cat.id).length} workers
                 </span>
                 <div className="category-card__arrow">→</div>
               </button>
@@ -279,7 +283,11 @@ export default function HomePage({ onNavigate }) {
               >
                 <div className="worker-card__header">
                   <div className="worker-card__avatar" style={{ background: `linear-gradient(135deg, ${categories.find(c => c.id === worker.category)?.color}, ${categories.find(c => c.id === worker.category)?.color}aa)` }}>
-                    <span>{worker.name[0]}</span>
+                    {worker.avatar ? (
+                      <img src={worker.avatar} alt={worker.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+                    ) : (
+                      <span>{worker.name?.[0] || '?'}</span>
+                    )}
                   </div>
                   <div className="worker-card__badges">
                     {worker.verified && (

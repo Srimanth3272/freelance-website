@@ -69,6 +69,18 @@ export const authAPI = {
     return data;
   },
 
+  async loginGoogle(credential) {
+    const data = await apiFetch('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    if (data.token) {
+      setToken(data.token);
+      setStoredUser(data.user);
+    }
+    return data;
+  },
+
   async loginPhone(phone, otp) {
     const data = await apiFetch('/auth/login/phone', {
       method: 'POST',

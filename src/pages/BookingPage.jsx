@@ -4,8 +4,9 @@ import './BookingPage.css';
 
 export default function BookingPage({ onNavigate, initialData }) {
   const { t, workers, categories, addBooking, isAuthenticated } = useApp();
-  const worker = workers.find(w => w.id === initialData?.workerId) || workers[0];
-  const category = categories.find(c => c.id === worker.category);
+  const verifiedWorkers = workers.filter(w => w.verified);
+  const worker = verifiedWorkers.find(w => String(w.id) === String(initialData?.workerId)) || verifiedWorkers[0];
+  const category = worker ? categories.find(c => c.id === worker.category) : null;
 
   const [step, setStep] = useState(1); // 1: details, 2: payment, 3: confirm
   const [bookingData, setBookingData] = useState({
@@ -18,7 +19,21 @@ export default function BookingPage({ onNavigate, initialData }) {
   const [loading, setLoading] = useState(false);
   const [booked, setBooked] = useState(false);
 
-  const estimatedPrice = Math.round((worker.priceRange.min + worker.priceRange.max) / 2);
+  if (!worker) {
+    return (
+      <div className="booking-page" id="booking-page">
+        <div className="container" style={{ textAlign: 'center', padding: '80px 20px' }}>
+          <h2>No Verified Worker Available</h2>
+          <p>Workers must be verified by the admin before bookings can be made.</p>
+          <button className="booking-success__btn--primary" style={{ marginTop: '20px' }} onClick={() => onNavigate('search')}>
+            Back to Search
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const estimatedPrice = Math.round(((worker.priceRange?.min ?? 300) + (worker.priceRange?.max ?? 800)) / 2);
 
   const handleSubmit = () => {
     if (!isAuthenticated) {

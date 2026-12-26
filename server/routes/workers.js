@@ -4,14 +4,49 @@ const { authenticate, requireRole, optionalAuth } = require('../middleware/auth'
 
 const router = express.Router();
 
+// Helper to safely parse JSON arrays
+function safeParseArray(value, fallback = []) {
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Helper to normalize worker record for frontend consumers
+function formatWorker(w, includeDistance = false) {
+  return {
+    ...w,
+    skills: safeParseArray(w.skills, []),
+    languages: safeParseArray(w.languages, ['English']),
+    verified: !!w.verified,
+    available: !!w.available,
+    reviews: w.reviews_count || 0,
+    completedJobs: w.completed_jobs || 0,
+    priceRange: { min: w.price_min, max: w.price_max, unit: w.price_unit },
+    location: { lat: w.lat, lng: w.lng, area: w.area, city: w.city },
+    createdAt: w.created_at,
+    ...(includeDistance ? { distance: +(Math.random() * 10).toFixed(1) } : {}),
+  };
+}
+
 // GET /api/workers
 router.get('/', optionalAuth, (req, res) => {
   try {
     const db = getDb();
-    const { category, rating, available, search, sort, limit, offset } = req.query;
+    const { category, rating, available, search, sort, limit, offset, includeUnverified } = req.query;
 
     let query = 'SELECT * FROM workers WHERE status = ?';
     const params = ['active'];
+
+    // Public users only see admin-verified workers.
+    // Only authenticated admins can opt in to see unverified workers.
+    const isAdmin = req.user && req.user.role === 'admin';
+    if (!(isAdmin && includeUnverified === 'true')) {
+      query += ' AND verified = 1';
+    }
 
     if (category) { query += ' AND category = ?'; params.push(category); }
     if (rating) { query += ' AND rating >= ?'; params.push(parseFloat(rating)); }
@@ -33,16 +68,7 @@ router.get('/', optionalAuth, (req, res) => {
     const off = parseInt(offset) || 0;
     query += ` LIMIT ${lim} OFFSET ${off}`;
 
-    const workers = db.queryAll(query, params).map(w => ({
-      ...w,
-      skills: JSON.parse(w.skills || '[]'),
-      languages: JSON.parse(w.languages || '["English"]'),
-      verified: !!w.verified,
-      available: !!w.available,
-      priceRange: { min: w.price_min, max: w.price_max, unit: w.price_unit },
-      location: { lat: w.lat, lng: w.lng, area: w.area, city: w.city },
-      distance: +(Math.random() * 10).toFixed(1),
-    }));
+    const workers = db.queryAll(query, params).map(w => formatWorker(w, true));
 
     res.json({ workers, total: workers.length, limit: lim, offset: off });
   } catch (err) {
@@ -52,11 +78,17 @@ router.get('/', optionalAuth, (req, res) => {
 });
 
 // GET /api/workers/:id
-router.get('/:id', (req, res) => {
+router.get('/:id', optionalAuth, (req, res) => {
   try {
     const db = getDb();
     const worker = db.queryOne('SELECT * FROM workers WHERE id = ? AND status = ?', [req.params.id, 'active']);
     if (!worker) return res.status(404).json({ error: 'Worker not found' });
+
+    const isAdmin = req.user && req.user.role === 'admin';
+    const isOwner = req.user && worker.user_id === req.user.id;
+    if (!worker.verified && !isAdmin && !isOwner) {
+      return res.status(404).json({ error: 'Worker not yet verified by admin' });
+    }
 
     const reviews = db.queryAll(
       'SELECT r.*, u.name as customer_name FROM reviews r JOIN users u ON r.customer_id = u.id WHERE r.worker_id = ? ORDER BY r.created_at DESC LIMIT 20',
@@ -64,14 +96,7 @@ router.get('/:id', (req, res) => {
     );
 
     res.json({
-      worker: {
-        ...worker,
-        skills: JSON.parse(worker.skills || '[]'),
-        languages: JSON.parse(worker.languages || '["English"]'),
-        verified: !!worker.verified, available: !!worker.available,
-        priceRange: { min: worker.price_min, max: worker.price_max, unit: worker.price_unit },
-        location: { lat: worker.lat, lng: worker.lng, area: worker.area, city: worker.city },
-      },
+      worker: formatWorker(worker, false),
       reviews,
     });
   } catch (err) {
@@ -111,7 +136,7 @@ router.put('/:id', authenticate, (req, res) => {
 // POST /api/workers/apply
 router.post('/apply', (req, res) => {
   try {
-    const { name, email, phone, password, category, skills, experience, bio, price_min, price_max, price_unit, area, city, languages, photo_url, id_proof_type, id_proof_number } = req.body;
+    const { name, email, phone, password, category, skills, experience, bio, price_min, price_max, price_unit, area, city, languages, photo_url, id_proof_type, id_proof_number, id_proof_file } = req.body;
     if (!name || !email || !phone || !password || !category || !id_proof_type || !id_proof_number) {
       return res.status(400).json({ error: 'Missing required fields' });
     }
@@ -126,8 +151,8 @@ router.post('/apply', (req, res) => {
 
     const hashedPassword = bcrypt.hashSync(password, 10);
     const result = db.run(
-      'INSERT INTO worker_applications (name, email, phone, password, category, skills, experience, bio, price_min, price_max, price_unit, area, city, languages, photo_url, id_proof_type, id_proof_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [name, email, phone, hashedPassword, category, JSON.stringify(skills||[]), experience||0, bio||'', price_min||300, price_max||800, price_unit||'per hour', area||'', city||'Hyderabad', JSON.stringify(languages||['English']), photo_url||null, id_proof_type, id_proof_number]
+      'INSERT INTO worker_applications (name, email, phone, password, category, skills, experience, bio, price_min, price_max, price_unit, area, city, languages, photo_url, id_proof_type, id_proof_number, id_proof_file) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [name, email, phone, hashedPassword, category, JSON.stringify(skills||[]), experience||0, bio||'', price_min||300, price_max||800, price_unit||'per hour', area||'', city||'Hyderabad', JSON.stringify(languages||['English']), photo_url||null, id_proof_type, id_proof_number, id_proof_file||null]
     );
 
     res.status(201).json({ message: 'Application submitted successfully.', applicationId: result.lastInsertRowid });

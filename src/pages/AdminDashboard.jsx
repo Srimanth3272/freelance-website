@@ -1,6 +1,19 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import './AdminDashboard.css';
+
+function fileToDataUrl(file, maxMB = 1.5) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve('');
+    if (file.size > maxMB * 1024 * 1024) {
+      return reject(new Error(`File must be smaller than ${maxMB}MB so it can be saved reliably.`));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function AdminDashboard({ onNavigate }) {
   const {
@@ -16,6 +29,7 @@ export default function AdminDashboard({ onNavigate }) {
   const [rejectModal, setRejectModal] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [formError, setFormError] = useState('');
 
   // New Worker Form State
   const [newWorker, setNewWorker] = useState({
@@ -33,10 +47,25 @@ export default function AdminDashboard({ onNavigate }) {
     priceUnit: 'per hour',
     languages: [],
     photoUrl: '',
+    idProofType: 'aadhaar',
+    idProofNumber: '',
+    verified: false,
   });
 
-  const handleAddWorker = (e) => {
+  useEffect(() => {
+    if (!isAuthenticated) {
+      onNavigate('login', { step: 'admin' });
+    }
+  }, [isAuthenticated, onNavigate]);
+
+  const showToast = (msg) => {
+    setFormSuccess(msg);
+    setTimeout(() => setFormSuccess(''), 3500);
+  };
+
+  const handleAddWorker = async (e) => {
     e.preventDefault();
+    setFormError('');
     const workerData = {
       name: newWorker.name,
       phone: newWorker.phone,
@@ -58,21 +87,39 @@ export default function AdminDashboard({ onNavigate }) {
       },
       languages: newWorker.languages.length > 0 ? newWorker.languages : ['English'],
       avatar: newWorker.photoUrl || null,
+      idProofType: newWorker.idProofType,
+      idProofNumber: newWorker.idProofNumber,
+      verified: Boolean(newWorker.verified),
     };
-    addWorker(workerData);
+    await addWorker(workerData);
     setShowAddModal(false);
+    const wasVerified = Boolean(newWorker.verified);
     setNewWorker({
       name: '', phone: '', email: '', category: 'plumber', skills: '',
       experience: '', bio: '', area: '', city: 'Hyderabad',
       priceMin: '', priceMax: '', priceUnit: 'per hour', languages: [], photoUrl: '',
+      idProofType: 'aadhaar', idProofNumber: '', verified: false,
     });
-    setFormSuccess('Worker added successfully!');
-    setTimeout(() => setFormSuccess(''), 3000);
+    showToast(
+      wasVerified
+        ? 'Worker added & verified! Now visible to customers.'
+        : 'Worker saved as Pending Verification. Click Verify after checking their details.'
+    );
   };
 
-  const handleEditWorker = (e) => {
+  const handleToggleVerify = async (worker) => {
+    const nextVerified = !worker.verified;
+    await updateWorker(worker.id, { verified: nextVerified });
+    showToast(
+      nextVerified
+        ? `${worker.name} verified by admin! Now visible to customers.`
+        : `${worker.name} marked as Pending Verification (hidden from customers).`
+    );
+  };
+
+  const handleEditWorker = async (e) => {
     e.preventDefault();
-    updateWorker(editingWorker.id, {
+    await updateWorker(editingWorker.id, {
       name: editingWorker.name,
       phone: editingWorker.phone,
       email: editingWorker.email,
@@ -82,41 +129,52 @@ export default function AdminDashboard({ onNavigate }) {
         : editingWorker.skills,
       experience: parseInt(editingWorker.experience) || 0,
       bio: editingWorker.bio,
-      available: editingWorker.available,
-      verified: editingWorker.verified,
+      priceRange: {
+        min: parseInt(editingWorker.priceMin) || 300,
+        max: parseInt(editingWorker.priceMax) || 800,
+        unit: editingWorker.priceUnit || editingWorker.priceRange?.unit || 'per hour',
+      },
+      location: {
+        ...(editingWorker.location || {}),
+        area: editingWorker.area ?? editingWorker.location?.area ?? '',
+        city: editingWorker.city ?? editingWorker.location?.city ?? 'Hyderabad',
+      },
+      available: Boolean(editingWorker.available),
+      verified: Boolean(editingWorker.verified),
     });
     setShowEditModal(false);
     setEditingWorker(null);
-    setFormSuccess('Worker updated successfully!');
-    setTimeout(() => setFormSuccess(''), 3000);
+    showToast('Worker updated successfully!');
   };
 
   const handleDeleteWorker = (workerId, workerName) => {
     if (confirm(`Are you sure you want to delete ${workerName}?`)) {
       deleteWorker(workerId);
-      setFormSuccess('Worker removed successfully!');
-      setTimeout(() => setFormSuccess(''), 3000);
+      showToast('Worker removed successfully!');
     }
   };
 
-  const handleApprove = (appId) => {
-    approveWorkerApplication(appId);
-    setFormSuccess('Worker application approved! Worker has been added.');
-    setTimeout(() => setFormSuccess(''), 3000);
+  const handleApprove = async (appId) => {
+    await approveWorkerApplication(appId);
+    showToast('Worker verified & approved! Worker is now live for customers.');
   };
 
-  const handleReject = (appId) => {
-    rejectWorkerApplication(appId, rejectReason);
+  const handleReject = async (appId) => {
+    await rejectWorkerApplication(appId, rejectReason);
     setRejectModal(null);
     setRejectReason('');
-    setFormSuccess('Application rejected.');
-    setTimeout(() => setFormSuccess(''), 3000);
+    showToast('Application rejected.');
   };
 
   const openEdit = (worker) => {
     setEditingWorker({
       ...worker,
-      skills: Array.isArray(worker.skills) ? worker.skills.join(', ') : worker.skills,
+      skills: Array.isArray(worker.skills) ? worker.skills.join(', ') : (worker.skills || ''),
+      priceMin: worker.priceRange?.min ?? worker.price_min ?? 300,
+      priceMax: worker.priceRange?.max ?? worker.price_max ?? 800,
+      priceUnit: worker.priceRange?.unit ?? worker.price_unit ?? 'per hour',
+      area: worker.location?.area ?? worker.area ?? '',
+      city: worker.location?.city ?? worker.city ?? 'Hyderabad',
     });
     setShowEditModal(true);
   };
@@ -142,9 +200,7 @@ export default function AdminDashboard({ onNavigate }) {
   const totalBookings = bookings.length;
 
   if (!isAuthenticated) {
-     // Wait for state or just redirect
-     setTimeout(() => onNavigate('login', { step: 'admin' }), 0);
-     return null;
+    return null;
   }
 
   if (user?.role !== 'admin') {
@@ -157,12 +213,15 @@ export default function AdminDashboard({ onNavigate }) {
      );
   }
 
+  const unverifiedCount = workers.filter(w => !w.verified).length;
   const stats = [
     { label: 'Total Workers', value: workers.length, icon: '👷', color: '#3b82f6' },
     { label: 'Verified', value: workers.filter(w => w.verified).length, icon: '✅', color: '#10b981' },
-    { label: 'Pending Apps', value: pendingApplications.length, icon: '📋', color: '#f59e0b' },
+    { label: 'Pending Verify', value: unverifiedCount + pendingApplications.length, icon: '⏳', color: '#f59e0b' },
     { label: 'Total Bookings', value: totalBookings, icon: '📅', color: '#8b5cf6' },
   ];
+
+  const hasBackendToken = !!localStorage.getItem('kaamwala_token');
 
   return (
     <div className="admin-page" id="admin-dashboard-page">
@@ -171,16 +230,22 @@ export default function AdminDashboard({ onNavigate }) {
         <div className="admin-header animate-fadeInDown">
           <div className="admin-header__left">
             <h1 className="admin-header__title">🛡️ Admin Dashboard</h1>
-            <p className="admin-header__subtitle">Manage workers, applications, and bookings</p>
+            <p className="admin-header__subtitle">Only you (Admin) can verify workers before they appear to customers</p>
           </div>
           <button
             className="admin-header__add-btn"
-            onClick={() => setShowAddModal(true)}
+            onClick={() => { setFormError(''); setShowAddModal(true); }}
             id="admin-add-worker-btn"
           >
             <span>+</span> Add Worker
           </button>
         </div>
+
+        {!hasBackendToken && (
+          <div className="admin-alert" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', marginBottom: '16px' }}>
+            ⚠️ Offline/local mode: server session not active. Workers and verification changes are still saved in this browser and will persist on refresh.
+          </div>
+        )}
 
         {/* Success Alert */}
         {formSuccess && (
@@ -292,11 +357,26 @@ export default function AdminDashboard({ onNavigate }) {
                           </td>
                           <td>
                             <span className={`admin-verified-badge ${worker.verified ? 'admin-verified-badge--yes' : ''}`}>
-                              {worker.verified ? '✓ Yes' : '✕ No'}
+                              {worker.verified ? '✓ Verified' : '⏳ Pending'}
                             </span>
                           </td>
                           <td>
                             <div className="admin-actions">
+                              <button
+                                className="admin-action-btn"
+                                onClick={() => handleToggleVerify(worker)}
+                                title={worker.verified ? 'Unverify worker (hide from customers)' : 'Verify worker (make visible to customers)'}
+                                style={{
+                                  background: worker.verified ? '#fef3c7' : '#dcfce7',
+                                  color: worker.verified ? '#92400e' : '#166534',
+                                  fontWeight: 600,
+                                  fontSize: '0.78rem',
+                                  padding: '6px 10px',
+                                  width: 'auto',
+                                }}
+                              >
+                                {worker.verified ? 'Unverify' : '✓ Verify'}
+                              </button>
                               <button
                                 className="admin-action-btn admin-action-btn--view"
                                 onClick={() => onNavigate('worker', { workerId: worker.id })}
@@ -348,8 +428,8 @@ export default function AdminDashboard({ onNavigate }) {
                     >
                       <div className="admin-app-card__header">
                         <div className="admin-app-card__avatar">
-                          {app.photoUrl ? (
-                            <img src={app.photoUrl} alt={app.name} />
+                          {(app.photoUrl || app.photo_url) ? (
+                            <img src={app.photoUrl || app.photo_url} alt={app.name} />
                           ) : (
                             <span>{app.name?.[0] || '?'}</span>
                           )}
@@ -359,7 +439,7 @@ export default function AdminDashboard({ onNavigate }) {
                           <p>{app.email} • {app.phone}</p>
                         </div>
                         <span className={`admin-app-status admin-app-status--${app.status}`}>
-                          {app.status === 'pending' ? '⏳ Pending' : app.status === 'approved' ? '✅ Approved' : '❌ Rejected'}
+                          {app.status === 'pending' ? '⏳ Pending Verification' : app.status === 'approved' ? '✅ Verified & Approved' : '❌ Rejected'}
                         </span>
                       </div>
 
@@ -374,11 +454,24 @@ export default function AdminDashboard({ onNavigate }) {
                         </div>
                         <div className="admin-app-card__detail">
                           <span className="admin-app-card__label">ID Proof:</span>
-                          <span>{app.idProofType} — {app.idProofNumber}</span>
+                          <span>{(app.idProofType || app.id_proof_type || 'N/A').toUpperCase()} — {app.idProofNumber || app.id_proof_number || 'Not provided'}</span>
                         </div>
+                        {(app.idProofFile || app.id_proof_file) && (
+                          <div className="admin-app-card__detail admin-app-card__detail--full">
+                            <span className="admin-app-card__label">ID Document:</span>
+                            <a
+                              href={app.idProofFile || app.id_proof_file}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ color: '#2563eb', textDecoration: 'underline', fontWeight: 500 }}
+                            >
+                              📎 View uploaded ID proof
+                            </a>
+                          </div>
+                        )}
                         <div className="admin-app-card__detail">
                           <span className="admin-app-card__label">Skills:</span>
-                          <span>{app.skills?.join(', ') || 'N/A'}</span>
+                          <span>{Array.isArray(app.skills) ? app.skills.join(', ') : (app.skills || 'N/A')}</span>
                         </div>
                         <div className="admin-app-card__detail">
                           <span className="admin-app-card__label">Location:</span>
@@ -398,7 +491,7 @@ export default function AdminDashboard({ onNavigate }) {
                             className="admin-app-card__approve"
                             onClick={() => handleApprove(app.id)}
                           >
-                            ✅ Approve & Add Worker
+                            ✅ Verify & Approve Worker
                           </button>
                           <button
                             className="admin-app-card__reject"
@@ -409,9 +502,9 @@ export default function AdminDashboard({ onNavigate }) {
                         </div>
                       )}
 
-                      {app.status === 'rejected' && app.rejectionReason && (
+                      {app.status === 'rejected' && (app.rejectionReason || app.rejection_reason) && (
                         <div className="admin-app-card__rejection">
-                          <strong>Rejection Reason:</strong> {app.rejectionReason}
+                          <strong>Rejection Reason:</strong> {app.rejectionReason || app.rejection_reason}
                         </div>
                       )}
                     </div>
@@ -464,16 +557,26 @@ export default function AdminDashboard({ onNavigate }) {
             </div>
 
             <form onSubmit={handleAddWorker} className="admin-modal__body">
+              {formError && (
+                <div className="admin-alert" style={{ background: '#fee2e2', color: '#dc2626', marginBottom: '12px' }}>
+                  ⚠️ {formError}
+                </div>
+              )}
               <div className="admin-form-grid">
                 <div className="admin-form-group">
                   <label>📸 Upload Photo</label>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const file = e.target.files[0];
-                      if (file) {
-                        setNewWorker({ ...newWorker, photoUrl: URL.createObjectURL(file) });
+                      if (!file) return;
+                      try {
+                        setFormError('');
+                        const dataUrl = await fileToDataUrl(file, 1.5);
+                        setNewWorker(prev => ({ ...prev, photoUrl: dataUrl }));
+                      } catch (err) {
+                        setFormError(err.message);
                       }
                     }}
                     className="admin-form-input"
@@ -627,6 +730,43 @@ export default function AdminDashboard({ onNavigate }) {
                     rows={3}
                   ></textarea>
                 </div>
+
+                <div className="admin-form-group">
+                  <label>🪪 ID Proof Type</label>
+                  <select
+                    value={newWorker.idProofType}
+                    onChange={(e) => setNewWorker({ ...newWorker, idProofType: e.target.value })}
+                    className="admin-form-select"
+                  >
+                    <option value="aadhaar">Aadhaar Card</option>
+                    <option value="pan">PAN Card</option>
+                    <option value="voter">Voter ID</option>
+                    <option value="driving">Driving License</option>
+                  </select>
+                </div>
+
+                <div className="admin-form-group">
+                  <label>🔢 ID Proof Number</label>
+                  <input
+                    type="text"
+                    placeholder="Optional ID number for verification"
+                    value={newWorker.idProofNumber}
+                    onChange={(e) => setNewWorker({ ...newWorker, idProofNumber: e.target.value })}
+                    className="admin-form-input"
+                  />
+                </div>
+
+                <div className="admin-form-group admin-form-group--full">
+                  <label className="admin-form-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={newWorker.verified}
+                      onChange={(e) => setNewWorker({ ...newWorker, verified: e.target.checked })}
+                    />
+                    <span className="admin-form-toggle-switch"></span>
+                    Mark as Verified now (leave unchecked to verify manually later)
+                  </label>
+                </div>
               </div>
 
               <div className="admin-modal__footer">
@@ -701,6 +841,46 @@ export default function AdminDashboard({ onNavigate }) {
                     type="text"
                     value={editingWorker.skills}
                     onChange={(e) => setEditingWorker({ ...editingWorker, skills: e.target.value })}
+                    className="admin-form-input"
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>💰 Min Price (₹)</label>
+                  <input
+                    type="number"
+                    value={editingWorker.priceMin}
+                    onChange={(e) => setEditingWorker({ ...editingWorker, priceMin: e.target.value })}
+                    className="admin-form-input"
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>💰 Max Price (₹)</label>
+                  <input
+                    type="number"
+                    value={editingWorker.priceMax}
+                    onChange={(e) => setEditingWorker({ ...editingWorker, priceMax: e.target.value })}
+                    className="admin-form-input"
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>📍 Area</label>
+                  <input
+                    type="text"
+                    value={editingWorker.area}
+                    onChange={(e) => setEditingWorker({ ...editingWorker, area: e.target.value })}
+                    className="admin-form-input"
+                  />
+                </div>
+
+                <div className="admin-form-group">
+                  <label>🏙️ City</label>
+                  <input
+                    type="text"
+                    value={editingWorker.city}
+                    onChange={(e) => setEditingWorker({ ...editingWorker, city: e.target.value })}
                     className="admin-form-input"
                   />
                 </div>

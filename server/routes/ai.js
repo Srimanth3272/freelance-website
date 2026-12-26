@@ -34,7 +34,7 @@ router.post('/chat', (req, res) => {
 
     let workers = [];
     if (category) {
-      workers = db.queryAll('SELECT * FROM workers WHERE category = ? AND status = ? LIMIT 5', [category, 'active']).map(w => ({
+      workers = db.queryAll('SELECT * FROM workers WHERE category = ? AND status = ? AND verified = 1 LIMIT 5', [category, 'active']).map(w => ({
         ...w,
         skills: JSON.parse(w.skills || '[]'),
         languages: JSON.parse(w.languages || '["English"]'),
@@ -47,7 +47,7 @@ router.post('/chat', (req, res) => {
     } else {
       // General search if no category matched but there's input
       const s = `%${message}%`;
-      workers = db.queryAll('SELECT * FROM workers WHERE (category LIKE ? OR skills LIKE ?) AND status = ? LIMIT 3', [s, s, 'active']).map(w => ({
+      workers = db.queryAll('SELECT * FROM workers WHERE (category LIKE ? OR skills LIKE ?) AND status = ? AND verified = 1 LIMIT 3', [s, s, 'active']).map(w => ({
         ...w,
         skills: JSON.parse(w.skills || '[]'),
         languages: JSON.parse(w.languages || '["English"]'),

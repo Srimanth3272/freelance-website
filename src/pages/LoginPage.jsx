@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
+import { isGoogleConfigured, promptGoogleOneTap, renderGoogleButton } from '../services/googleAuth';
 import './LoginPage.css';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'https://freelance-website-4b2g.onrender.com/api';
@@ -62,6 +63,12 @@ export default function LoginPage({ onNavigate, initialData = {} }) {
   const [aPwd, setAPwd]         = useState('');
   const [aErr, setAErr]         = useState('');
 
+  // google sign-in
+  const googleBtnRef            = useRef(null);
+  const googleAdminBtnRef       = useRef(null);
+  const googleEnabled           = isGoogleConfigured();
+  const [googleErr, setGoogleErr] = useState('');
+
   /* ── server wake-up flow ──────────────────────────────────────── */
   const runWithServer = async (fn, setErr) => {
     setLoading(true); setLoginErr(''); setRegErr('');
@@ -101,6 +108,63 @@ export default function LoginPage({ onNavigate, initialData = {} }) {
     })();
     return () => { dead = true; };
   }, [step]);
+
+  /* ── google sign-in ───────────────────────────────────────────── */
+  const handleGoogleCredential = useCallback(async (credential, forAdmin = false) => {
+    setGoogleErr('');
+    setAErr('');
+    await runWithServer(async () => {
+      const res = await fetchWithTimeout(`${API_BASE}/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential }),
+      }, 12000);
+      const d = await res.json();
+      if (!res.ok || !d.token) {
+        setLoading(false);
+        setStep(forAdmin ? 'admin' : 'login');
+        const msg = d.error || 'Google sign-in failed. Please try again.';
+        if (forAdmin) setAErr(msg);
+        else setGoogleErr(msg);
+        return;
+      }
+
+      if (forAdmin && d.user?.role !== 'admin') {
+        setLoading(false);
+        setStep('admin');
+        setAErr('This Google account does not have admin access.');
+        return;
+      }
+
+      localStorage.setItem('kaamwala_token', d.token);
+      localStorage.setItem('kaamwala_user', JSON.stringify(d.user));
+      setLoading(false);
+
+      if (d.user?.role === 'admin') {
+        login(d.user);
+        onNavigate('admin');
+      } else if (d.user?.role === 'worker') {
+        login(d.user);
+        onNavigate('home');
+      } else {
+        setVerUser(d.user);
+        setStep('role');
+      }
+    }, forAdmin ? setAErr : setGoogleErr);
+  }, [login, onNavigate]);
+
+  useEffect(() => {
+    if (!googleEnabled) return;
+    if (step === 'login') {
+      const cb = (cred) => handleGoogleCredential(cred, false);
+      renderGoogleButton(googleBtnRef.current, cb, { width: 340 });
+      promptGoogleOneTap(cb);
+    } else if (step === 'admin') {
+      const cb = (cred) => handleGoogleCredential(cred, true);
+      renderGoogleButton(googleAdminBtnRef.current, cb, { width: 340 });
+      promptGoogleOneTap(cb);
+    }
+  }, [step, googleEnabled, handleGoogleCredential]);
 
   /* ── login ────────────────────────────────────────────────────── */
   const handleLogin = async e => {
@@ -157,18 +221,24 @@ export default function LoginPage({ onNavigate, initialData = {} }) {
       setAErr('Invalid email or password.'); return;
     }
     setLoading(true);
+    const adminUser = { name: 'Srimanth Admin', email: aEmail, role: 'admin' };
     try {
       const res = await fetchWithTimeout(`${API_BASE}/auth/login`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'admin@kaamwala.com', password: 'Admin@123' }),
-      }, 6000);
+      }, 12000);
       const d = await res.json();
       if (res.ok && d.token) {
         localStorage.setItem('kaamwala_token', d.token);
-        localStorage.setItem('kaamwala_user', JSON.stringify({ ...d.user, name: 'Srimanth Admin', email: aEmail }));
+        localStorage.setItem('kaamwala_user', JSON.stringify({ ...d.user, ...adminUser }));
+      } else {
+        localStorage.setItem('kaamwala_user', JSON.stringify(adminUser));
       }
-    } catch (_) { /* non-critical — admin still logs in */ }
-    login({ name: 'Srimanth Admin', email: aEmail, role: 'admin' });
+    } catch (_) {
+      /* non-critical — admin still logs in and changes persist locally */
+      localStorage.setItem('kaamwala_user', JSON.stringify(adminUser));
+    }
+    login(adminUser);
     setLoading(false);
     onNavigate('admin');
   };
@@ -241,8 +311,22 @@ export default function LoginPage({ onNavigate, initialData = {} }) {
             <div className="login-step__icon">{isRegister ? '📝' : '🔐'}</div>
             <h2 className="login-step__title">{isRegister ? 'Create Account' : t('login')}</h2>
             <p className="login-step__subtitle">
-              {isRegister ? 'Register to access KaamWala' : 'Sign in with your email & password'}
+              {isRegister ? 'Register to access KaamWala' : 'Continue with Google automatically or use your email'}
             </p>
+
+            {/* Google Sign-In (One-click / Automatic One Tap) */}
+            <div style={{ marginBottom: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+              {errBox(googleErr)}
+              {googleEnabled ? (
+                <div ref={googleBtnRef} id="google-signin-btn" style={{ minHeight: '42px', display: 'flex', justifyContent: 'center' }} />
+              ) : (
+                <div style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', background: '#f8fafc', border: '1px dashed #cbd5e1', color: '#475569', fontSize: '0.82rem', textAlign: 'center' }}>
+                  Google Sign-In needs <code>VITE_GOOGLE_CLIENT_ID</code> in <code>.env</code> and <code>GOOGLE_CLIENT_ID</code> on the server.
+                </div>
+              )}
+            </div>
+
+            <div className="login-divider" style={{ margin: '14px 0 18px' }}><span>or with email</span></div>
 
             {/* tabs */}
             <div style={{ display:'flex', gap:'6px', marginBottom:'18px',
@@ -341,6 +425,12 @@ export default function LoginPage({ onNavigate, initialData = {} }) {
             <div className="login-step__icon">🛡️</div>
             <h2 className="login-step__title">Admin Portal</h2>
             <p className="login-step__subtitle">Secure access for administrators only</p>
+            {googleEnabled && (
+              <div style={{ marginBottom: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+                <div ref={googleAdminBtnRef} id="google-admin-signin-btn" style={{ minHeight: '42px', display: 'flex', justifyContent: 'center' }} />
+                <div className="login-divider" style={{ margin: '4px 0', width: '100%' }}><span>or with admin credentials</span></div>
+              </div>
+            )}
             <form onSubmit={handleAdmin} className="login-form">
               {aErr && <div style={{ color:'#dc2626', marginBottom:'10px', fontSize:'0.9rem' }}>{aErr}</div>}
               <div className="login-form__phone-input" style={{ marginBottom:'14px' }}>

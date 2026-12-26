@@ -3,10 +3,44 @@ import { useApp } from '../context/AppContext';
 import './WorkerProfilePage.css';
 
 export default function WorkerProfilePage({ onNavigate, initialData }) {
-  const { t, workers, categories } = useApp();
-  const worker = workers.find(w => w.id === initialData?.workerId) || workers[0];
-  const category = categories.find(c => c.id === worker.category);
+  const { t, workers, categories, user } = useApp();
+  const isAdmin = user?.role === 'admin';
+  const visibleWorkers = isAdmin ? workers : workers.filter(w => w.verified);
+  const worker = workers.find(w => String(w.id) === String(initialData?.workerId)) || visibleWorkers[0];
   const [activeTab, setActiveTab] = useState('about');
+
+  if (!worker) {
+    return (
+      <div className="profile-page" id="worker-profile-page">
+        <div className="container" style={{ textAlign: 'center', padding: '80px 20px' }}>
+          <button className="back-btn" onClick={() => onNavigate('search')}>← Back to search</button>
+          <h2>No worker found</h2>
+          <p>This worker profile is unavailable right now.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!worker.verified && !isAdmin) {
+    return (
+      <div className="profile-page" id="worker-profile-page">
+        <div className="container" style={{ textAlign: 'center', padding: '80px 20px' }}>
+          <button className="back-btn" onClick={() => onNavigate('search')}>← Back to search</button>
+          <h2>⏳ Pending Admin Verification</h2>
+          <p>This worker profile is awaiting verification by the admin and is not yet visible to customers.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const category = categories.find(c => c.id === worker.category);
+  const priceMin = worker.priceRange?.min ?? worker.price_min ?? 300;
+  const priceMax = worker.priceRange?.max ?? worker.price_max ?? 800;
+  const priceUnit = worker.priceRange?.unit ?? worker.price_unit ?? 'per hour';
+  const area = worker.location?.area ?? worker.area ?? '';
+  const city = worker.location?.city ?? worker.city ?? 'Hyderabad';
+  const skills = Array.isArray(worker.skills) ? worker.skills : [];
+  const languages = Array.isArray(worker.languages) ? worker.languages : ['English'];
 
   const mockReviews = [
     { id: 1, name: 'Srinivas', rating: 5, date: '2 days ago', text: 'Excellent work! Fixed the leaking pipe within 30 minutes. Very professional and punctual.' },
@@ -26,29 +60,37 @@ export default function WorkerProfilePage({ onNavigate, initialData }) {
         <div className="profile-header animate-fadeInUp">
           <div className="profile-header__left">
             <div className="profile-header__avatar" style={{ background: `linear-gradient(135deg, ${category?.color}, ${category?.color}aa)` }}>
-              <span>{worker.name[0]}</span>
+              {worker.avatar ? (
+                <img src={worker.avatar} alt={worker.name} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+              ) : (
+                <span>{worker.name?.[0] || '?'}</span>
+              )}
             </div>
             <div className="profile-header__info">
               <div className="profile-header__name-row">
                 <h1 className="profile-header__name">{worker.name}</h1>
-                {worker.verified && (
+                {worker.verified ? (
                   <span className="profile-header__verified">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                     Verified
                   </span>
+                ) : (
+                  <span style={{ background: '#fef3c7', color: '#92400e', padding: '4px 10px', borderRadius: '999px', fontSize: '0.78rem', fontWeight: 600 }}>
+                    ⏳ Pending Admin Verification
+                  </span>
                 )}
               </div>
               <div className="profile-header__category">
-                {category?.icon} {category?.name} • {worker.location.area}, {worker.location.city}
+                {category?.icon} {category?.name} • {area}{area && city ? ', ' : ''}{city}
               </div>
               <div className="profile-header__meta">
-                <span className="profile-header__rating">⭐ {worker.rating} ({worker.reviews} reviews)</span>
-                <span>📍 {worker.distance} km away</span>
-                <span>💼 {worker.experience} years exp</span>
-                <span>✅ {worker.completedJobs} jobs done</span>
+                <span className="profile-header__rating">⭐ {worker.rating || 0} ({worker.reviews || 0} reviews)</span>
+                <span>📍 {worker.distance ?? 0} km away</span>
+                <span>💼 {worker.experience || 0} years exp</span>
+                <span>✅ {worker.completedJobs || 0} jobs done</span>
               </div>
               <div className="profile-header__langs">
-                🗣️ {worker.languages.join(', ')}
+                🗣️ {languages.join(', ')}
               </div>
             </div>
           </div>
@@ -56,8 +98,8 @@ export default function WorkerProfilePage({ onNavigate, initialData }) {
           <div className="profile-header__right">
             <div className="profile-header__price">
               <span className="profile-header__price-label">Price Range</span>
-              <span className="profile-header__price-value">₹{worker.priceRange.min} – ₹{worker.priceRange.max}</span>
-              <span className="profile-header__price-unit">{worker.priceRange.unit}</span>
+              <span className="profile-header__price-value">₹{priceMin} – ₹{priceMax}</span>
+              <span className="profile-header__price-unit">{priceUnit}</span>
             </div>
             <div className={`profile-header__status ${worker.available ? 'profile-header__status--available' : ''}`}>
               <span className="profile-header__status-dot"></span>
@@ -107,7 +149,7 @@ export default function WorkerProfilePage({ onNavigate, initialData }) {
               <div className="profile-section">
                 <h2 className="profile-section__title">{t('skills')}</h2>
                 <div className="profile-skills">
-                  {worker.skills.map((skill, i) => (
+                  {skills.map((skill, i) => (
                     <span key={i} className="profile-skill">{skill}</span>
                   ))}
                 </div>
@@ -122,8 +164,8 @@ export default function WorkerProfilePage({ onNavigate, initialData }) {
                   <div className="price-estimate__body">
                     <div className="price-estimate__bar">
                       <div className="price-estimate__range" style={{ left: '20%', width: '60%' }}>
-                        <span className="price-estimate__min">₹{worker.priceRange.min}</span>
-                        <span className="price-estimate__max">₹{worker.priceRange.max}</span>
+                        <span className="price-estimate__min">₹{priceMin}</span>
+                        <span className="price-estimate__max">₹{priceMax}</span>
                       </div>
                     </div>
                     <div className="price-estimate__labels">
@@ -132,7 +174,7 @@ export default function WorkerProfilePage({ onNavigate, initialData }) {
                       <span>High</span>
                     </div>
                     <p className="price-estimate__note">
-                      💡 Based on market data, {category?.name} services in {worker.location.area} typically cost ₹{worker.priceRange.min}–₹{worker.priceRange.max} {worker.priceRange.unit}.
+                      💡 Based on market data, {category?.name} services in {area || city} typically cost ₹{priceMin}–₹{priceMax} {priceUnit}.
                     </p>
                   </div>
                 </div>
